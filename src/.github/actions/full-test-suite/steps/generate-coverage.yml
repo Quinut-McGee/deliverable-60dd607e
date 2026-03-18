@@ -1,0 +1,169 @@
+# .github/actions/full-test-suite/steps/generate-coverage.yml
+name: 'Generate Test Coverage Reports (lcov and HTML)'
+description: 'Generates lcov and HTML coverage reports from NYC coverage data for both unit and integration tests'
+runs:
+  using: 'composite'
+  steps:
+    - name: Set up working directory
+      run: |
+        cd ${{ inputs.working-directory }}
+        echo "Working directory set to: $PWD"
+      shell: bash
+
+    - name: Check if coverage reporting should be generated
+      id: check-coverage-generation
+      run: |
+        if [ "${{ inputs.use-coverage-report }}" = "true" ]; then
+          echo "GENERATE_COVERAGE_REPORTS=true" >> $GITHUB_ENV
+          echo "Coverage report generation is enabled."
+        else
+          echo "GENERATE_COVERAGE_REPORTS=false" >> $GITHUB_ENV
+          echo "Coverage report generation is disabled. Skipping."
+        fi
+      shell: bash
+
+    - name: Verify coverage data exists (from unit or integration tests)
+      run: |
+        cd ${{ inputs.working-directory }}
+        local coverage_dirs=("coverage" ".nyc_output" "coverage-reports" "reports/coverage")
+        local coverage_found=false
+
+        for dir in "${coverage_dirs[@]}"; do
+          if [ -d "$dir" ] && [ "$(ls -A $dir)" ]; then
+            echo "✅ Found coverage data in $dir"
+            coverage_found=true
+            break
+          fi
+        done
+
+        if [ "$coverage_found" = false ]; then
+          echo "⚠️  No coverage data found in expected directories: ${coverage_dirs[*]}"
+          echo "❌ Coverage report generation cannot proceed without coverage data."
+          exit 1
+        fi
+      shell: bash
+
+    - name: Install lcov (for lcov report generation)
+      run: |
+        cd ${{ inputs.working-directory }}
+        if ! command -v lcov &> /dev/null; then
+          echo "🔍 Installing lcov via npm..."
+          npm install -g lcov
+          if [ $? -ne 0 ]; then
+            echo "❌ Failed to install lcov."
+            exit 1
+          fi
+          echo "✅ lcov installed successfully."
+        else
+          echo "✅ lcov already available: $(lcov --version)"
+        fi
+      shell: bash
+
+    - name: Install genhtml (for HTML coverage report generation)
+      run: |
+        cd ${{ inputs.working-directory }}
+        if ! command -v genhtml &> /dev/null; then
+          echo "🔍 Installing genhtml via npm..."
+          npm install -g genhtml
+          if [ $? -ne 0 ]; then
+            echo "❌ Failed to install genhtml."
+            exit 1
+          fi
+          echo "✅ genhtml installed successfully."
+        else
+          echo "✅ genhtml already available: $(genhtml --version)"
+        fi
+      shell: bash
+
+    - name: Generate lcov report from NYC coverage data
+      run: |
+        cd ${{ inputs.working-directory }}
+        local input_dir=""
+        local output_dir="coverage-reports"
+        local lcov_file="${output_dir}/lcov.info"
+
+        # Look for coverage data in common directories
+        for dir in "coverage" ".nyc_output" "reports/coverage"; do
+          if [ -d "$dir" ] && [ "$(ls -A $dir)" ]; then
+            input_dir="$dir"
+            break
+          fi
+        done
+
+        if [ -z "$input_dir" ]; then
+          echo "❌ Could not locate coverage data directory."
+          exit 1
+        fi
+
+        # Ensure output directory exists
+        mkdir -p "$output_dir"
+
+        echo "📊 Generating lcov report from: $input_dir"
+        if nyc report --reporter=lcovonly --dir="$input_dir" -o "$lcov_file"; then
+          echo "✅ lcov report generated successfully at $lcov_file"
+        else
+          echo "❌ Failed to generate lcov report."
+          exit 1
+        fi
+
+        # Verify lcov file was created and contains data
+        if [ ! -s "$lcov_file" ]; then
+          echo "⚠️  lcov output file is empty. Check coverage data."
+          exit 1
+        fi
+      shell: bash
+
+    - name: Generate HTML coverage report from lcov data
+      run: |
+        cd ${{ inputs.working-directory }}
+        local output_dir="coverage-reports"
+        local lcov_file="${output_dir}/lcov.info"
+        local html_dir="${output_dir}/html"
+
+        echo "🎨 Generating HTML coverage report from $lcov_file"
+        if genhtml "$lcov_file" --output-directory "$html_dir"; then
+          echo "✅ HTML coverage report generated successfully at $html_dir"
+        else
+          echo "❌ Failed to generate HTML coverage report."
+          exit 1
+        fi
+
+        # Verify HTML report was created
+        if [ ! -d "$html_dir" ] || [ ! -f "$html_dir/index.html" ]; then
+          echo "⚠️  HTML coverage report is incomplete or missing index.html."
+          exit 1
+        fi
+      shell: bash
+
+    - name: Upload coverage reports as artifact
+      if: ${{ inputs.use-coverage-report }}
+      uses: actions/upload-artifact@v3
+      with:
+        name: coverage-reports
+        path: |
+          ${{ inputs.working-directory }}/coverage-reports/
+          ${{ inputs.working-directory }}/coverage/
+        retention-days: 30
+      env:
+        GITHUB_TOKEN: ${{ inputs.github-token }}
+
+    - name: Set coverage report paths for downstream steps
+      run: |
+        cd ${{ inputs.working-directory }}
+        echo "COVERAGE_LCOV_PATH=coverage-reports/lcov.info" >> $GITHUB_ENV
+        echo "COVERAGE_HTML_PATH=coverage-reports/html/index.html" >> $GITHUB_ENV
+        echo "✅ Coverage report paths set:"
+        echo "   - lcov: ${{ env.COVERAGE_LCOV_PATH }}"
+        echo "   - HTML: ${{ env.COVERAGE_HTML_PATH }}"
+      shell: bash
+
+    - name: Optional: Display coverage summary (if available)
+      run: |
+        cd ${{ inputs.working-directory }}
+        if [ -f "coverage-reports/lcov.info" ]; then
+          echo "📈 Coverage Summary:"
+          lcov --summary coverage-reports/lcov.info
+        else
+          echo "⚠️  No lcov summary available. Coverage report may be incomplete."
+        fi
+      shell: bash

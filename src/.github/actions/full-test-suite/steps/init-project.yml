@@ -1,0 +1,41 @@
+# .github/actions/full-test-suite/steps/init-project.yml
+name: 'Initialize Project and Install Dependencies'
+description: 'Detects the package manager and installs project dependencies using npm or yarn'
+runs:
+  using: 'composite'
+  steps:
+    - name: Detect package manager
+      id: detect-package-manager
+      run: |
+        if [ -f "${{ inputs.working-directory }}/package-lock.json" ]; then
+          echo "PACKAGE_MANAGER=npm" >> $GITHUB_ENV
+          echo "Detected npm as package manager."
+        elif [ -f "${{ inputs.working-directory }}/yarn.lock" ]; then
+          echo "PACKAGE_MANAGER=yarn" >> $GITHUB_ENV
+          echo "Detected yarn as package manager."
+        else
+          echo "⚠️  No package manager lock file found. Defaulting to npm."
+          echo "PACKAGE_MANAGER=npm" >> $GITHUB_ENV
+        fi
+      shell: bash
+
+    - name: Install project dependencies
+      run: |
+        cd ${{ inputs.working-directory }}
+        case ${{ env.PACKAGE_MANAGER }} in
+          npm)
+            echo "Installing dependencies using npm..."
+            npm ci
+            ;;
+          yarn)
+            echo "Installing dependencies using yarn..."
+            yarn install --frozen-lockfile
+            ;;
+          *)
+            echo "Unsupported package manager. Defaulting to npm."
+            npm ci
+            ;;
+        esac
+      shell: bash
+      env:
+        PACKAGE_MANAGER: ${{ env.PACKAGE_MANAGER }}

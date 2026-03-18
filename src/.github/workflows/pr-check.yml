@@ -1,0 +1,183 @@
+# .github/workflows/pr-check.yml
+name: 'NEAR Full Test Suite - PR Check'
+
+on:
+  pull_request:
+    branches: [ main, develop, feature/*, bugfix/* ]
+    types: [opened, synchronize, reopened]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  full-test-suite:
+    name: 'Run Full NEAR Test Suite on Pull Request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+          fetch-depth: 0 # Fetch all history for git info and merge checks
+
+      - name: Run NEAR Full Test Suite (Composite Action)
+        uses: ./.github/actions/full-test-suite
+        with:
+          # --- Configuration Options ---
+          node-version: '20'
+          near-cli-version: 'latest'
+          test-type: 'all'
+          network: 'testnet'
+          build-args: '--release --verbose'
+          test-include: 'tests/unit,tests/integration'
+          test-include-regex: '.*\\.test\\.ts$'
+          test-include-coverage: true
+          test-coverage-include: 'src/**'
+          test-coverage-exclude: 'node_modules,tests/**,coverage/**'
+          run-lint: true
+          run-unit-tests: true
+          run-integration-tests: true
+          run-deploy-validation: false
+          testnet-credentials: ''
+          ci-mode: true
+          working-directory: '.'
+          disable-cache: false
+          cache-key: ''
+          use-coverage-report: true
+          codecov-token: ${{ secrets.CODECOV_TOKEN }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Validate test results (Final Check)
+        run: |
+          echo "🔍 Final validation of test results after workflow completion..."
+          
+          # Check for the existence of test results XML file
+          if [ ! -f "test-results.xml" ]; then
+            echo "❌ test-results.xml not found."
+            exit 1
+          fi
+
+          # Check for test failures in the XML report
+          if grep -q "failures=\"[1-9]" "test-results.xml"; then
+            echo "❌ Test failures detected in test-results.xml."
+            echo "📋 Summary of failures:"
+            grep -A 2 -B 2 "failures=\"[1-9]" "test-results.xml"
+            exit 1
+          else
+            echo "✅ No test failures detected in test-results.xml."
+          fi
+
+          # Check for coverage directory
+          if [ ! -d "coverage" ]; then
+            echo "❌ Coverage directory not found."
+            exit 1
+          fi
+
+          # Check if coverage directory contains any files
+          if [ ! "$(ls -A coverage)" ]; then
+            echo "⚠️  Coverage directory exists but is empty."
+            exit 1
+          fi
+
+          echo "✅ All tests passed successfully and coverage data is present."
+
+        if: ${{ success() }}
+
+      - name: Check for test failures (Final Safety Verification)
+        run: |
+          if [ -f "test-results.xml" ] && grep -q "failures=\"[1-9]" "test-results.xml"; then
+            echo "❌ Test failures detected in the final check."
+            exit 1
+          else
+            echo "✅ All tests passed successfully."
+          fi
+        if: ${{ success() }}
+
+      - name: Upload final test artifacts (Comprehensive)
+        uses: actions/upload-artifact@v3
+        if: ${{ always() }}
+        with:
+          name: pr-test-artifacts-final
+          path: |
+            ./coverage/
+            ./test-results/
+            ./reports/
+            ./linting-reports/
+            ./build/
+            ./coverage-reports/
+          retention-days: 7
+
+      - name: Display workflow summary
+        run: |
+          echo "🎉 NEAR Full Test Suite workflow completed successfully!"
+          echo "📋 Test results and artifacts are available in the Actions tab."
+          echo "📊 Coverage reports can be viewed in the 'coverage-reports' artifact."
+          echo "🔧 Check the logs for detailed output from each step."
+          echo "📍 PR checks are now complete. If any failures were detected, they will block merging."
+        if: ${{ success() }}
+
+      - name: Set PR Status Check - Success
+        if: ${{ success() }}
+        run: |
+          echo "✅ Passing test suite. Setting PR status to success."
+          gh pr status --repo ${{ github.repository }} --json status,headRefName --state merged --json headRefName
+          gh pr status --repo ${{ github.repository }} --json status,headRefName --state open --json headRefName
+          # Update status context to "full-test-suite"
+          gh api -X POST /repos/${{ github.repository }}/statuses/${{ github.sha }} \
+            -H "Accept: application/vnd.github+json" \
+            -H "Authorization: Bearer ${{ secrets.GITHUB_TOKEN }}" \
+            -d '{
+              "state": "success",
+              "target_url": "https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}",
+              "context": "full-test-suite",
+              "description": "All tests passed successfully. Ready for review."
+            }'
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Set PR Status Check - Failure
+        if: ${{ failure() }}
+        run: |
+          echo "❌ Test suite failed. Setting PR status to failure."
+          gh api -X POST /repos/${{ github.repository }}/statuses/${{ github.sha }} \
+            -H "Accept: application/vnd.github+json" \
+            -H "Authorization: Bearer ${{ secrets.GITHUB_TOKEN }}" \
+            -d '{
+              "state": "failure",
+              "target_url": "https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}",
+              "context": "full-test-suite",
+              "description": "Some tests failed. Please fix and re-push."
+            }'
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Comment on PR with Test Summary (Optional)
+        if: ${{ always() }}
+        run: |
+          echo "📝 Posting test summary to PR..."
+
+          # Get PR number from context
+          PR_NUMBER=${{ github.event.pull_request.number }}
+
+          # Prepare summary message
+          if [ ${{ success() }} = true ]; then
+            SUMMARY="✅ **Test Suite Passed**\n\nAll tests passed successfully. The PR is ready for review."
+          else
+            SUMMARY="❌ **Test Suite Failed**\n\nSome tests failed. Please fix the issues and push again."
+          fi
+
+          # Add additional details if available
+          if [ -f "test-results.xml" ]; then
+            FAILURES=$(grep -oP 'failures="\K[0-9]+' "test-results.xml" | head -1)
+            if [ "$FAILURES" -gt 0 ]; then
+              SUMMARY="$SUMMARY\n\n❌ $FAILURES test(s) failed."
+            fi
+          fi
+
+          # Post comment using GitHub CLI
+          gh pr comment --repo ${{ github.repository }} --pr $PR_NUMBER -b "$SUMMARY"
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

@@ -1,0 +1,221 @@
+# .github/workflows/validate-publish.yml
+name: 'Validate and Publish NEAR Full Test Suite Action'
+
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: 'Trigger publish to GitHub Marketplace (requires approval)'
+        type: boolean
+        default: false
+  pull_request:
+    types: [opened, reopened, synchronize]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  validate-and-publish:
+    name: 'Validate, Test, and Publish Composite Action'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+          ref: ${{ github.ref }}
+          fetch-depth: 0
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 18
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: |
+          npm ci
+
+      - name: Run Code Quality Checks
+        run: |
+          echo "🔍 Running ESLint for code quality..."
+          npx eslint . --ext .ts,.tsx --fix
+
+          echo "🔍 Running act-lint to validate action metadata..."
+          npx act-lint .github/actions/full-test-suite/action.yml
+
+          # Check for any additional action files in steps directory
+          if [ -d ".github/actions/full-test-suite/steps" ]; then
+            for step_file in .github/actions/full-test-suite/steps/*.yml; do
+              if [ -f "$step_file" ]; then
+                echo "✅ Validating step: $step_file"
+                npx act-lint "$step_file"
+              fi
+            done
+          fi
+
+      - name: Run Comprehensive Test Suite
+        run: |
+          echo "🧪 Running test matrix workflow to validate action behavior across environments..."
+          # Run the test matrix workflow locally using act
+          # Install act if not already present
+          if ! command -v act &> /dev/null; then
+            echo "📦 Installing act for local workflow testing..."
+            npm install -g act
+          fi
+
+          # Run test matrix workflow
+          act -j test-matrix --secret-file .github/workflows/.secrets.env
+
+          # Verify that all test jobs completed successfully
+          if [ $? -ne 0 ]; then
+            echo "❌ Test matrix workflow failed. Please fix validation errors."
+            exit 1
+          fi
+
+          echo "✅ Test matrix workflow passed successfully."
+
+      - name: Run Example Workflow
+        run: |
+          echo "🧪 Running example full test workflow to validate real-world usage..."
+          # Ensure example workflow is valid
+          if ! act -j full-test-suite --secret-file .github/workflows/.secrets.env; then
+            echo "❌ Example workflow failed during validation."
+            exit 1
+          fi
+
+          echo "✅ Example full test workflow passed successfully."
+
+      - name: Verify Action Packaging
+        run: |
+          echo "📦 Validating action packaging and structure..."
+          # Ensure the action directory exists and contains required files
+          if [ ! -d ".github/actions/full-test-suite" ]; then
+            echo "❌ Action directory does not exist: .github/actions/full-test-suite"
+            exit 1
+          fi
+
+          # Check required files
+          required_files=(
+            ".github/actions/full-test-suite/action.yml"
+            ".github/actions/full-test-suite/steps/setup-near.yml"
+            ".github/actions/full-test-suite/steps/init-project.yml"
+            ".github/actions/full-test-suite/steps/build-contracts.yml"
+            ".github/actions/full-test-suite/steps/run-unit-tests.yml"
+            ".github/actions/full-test-suite/steps/run-integration-tests.yml"
+            ".github/actions/full-test-suite/steps/run-linting.yml"
+            ".github/actions/full-test-suite/steps/generate-coverage.yml"
+            ".github/actions/full-test-suite/steps/upload-artifacts.yml"
+          )
+
+          for file in "${required_files[@]}"; do
+            if [ ! -f "$file" ]; then
+              echo "❌ Required file missing: $file"
+              exit 1
+            fi
+          done
+
+          echo "✅ All required action files are present."
+
+      - name: Build and Package Action
+        run: |
+          echo "📦 Building and packaging the composite action..."
+          # Build the action
+          npm run build
+
+          # Verify build output
+          if [ ! -f ".github/actions/full-test-suite/action.yml" ]; then
+            echo "❌ Action.yml not found in output. Build failed."
+            exit 1
+          fi
+
+          echo "✅ Action successfully built and packaged."
+
+      - name: Run Lint Action Workflow (as a test)
+        run: |
+          echo "🔍 Running lint-action workflow to validate metadata structure..."
+          # Use act to simulate lint-action workflow
+          if ! act -j lint-action --secret-file .github/workflows/.secrets.env; then
+            echo "❌ Lint action workflow failed. Check metadata validity."
+            exit 1
+          fi
+
+          echo "✅ Lint action workflow passed successfully."
+
+      - name: Verify Semantic Versioning
+        run: |
+          echo "🔖 Checking for semantic versioning tag..."
+          if git describe --tags --exact-match HEAD >/dev/null 2>&1; then
+            echo "✅ Found valid semantic version tag: $(git describe --tags --exact-match HEAD)"
+          else
+            echo "⚠️  No valid semantic version tag found. This may prevent publishing."
+            echo "   Please create a tag like 'v1.0.0' before publishing."
+            exit 1
+          fi
+
+      - name: Validate GitHub Marketplace Publishability
+        run: |
+          echo "📦 Validating GitHub Marketplace publish requirements..."
+          # Check that action.yml has required branding
+          if ! grep -q "branding:" .github/actions/full-test-suite/action.yml; then
+            echo "❌ Missing branding section in action.yml. Required for Marketplace."
+            exit 1
+          fi
+
+          if ! grep -q "icon:" .github/actions/full-test-suite/action.yml; then
+            echo "❌ Missing icon in branding. Required for Marketplace."
+            exit 1
+          fi
+
+          if ! grep -q "color:" .github/actions/full-test-suite/action.yml; then
+            echo "❌ Missing color in branding. Required for Marketplace."
+            exit 1
+          fi
+
+          echo "✅ All Marketplace requirements are met."
+
+      - name: Prepare Publish (if requested)
+        if: ${{ github.event.inputs.publish == true }}
+        run: |
+          echo "🚀 Preparing for publish to GitHub Marketplace..."
+          echo "✅ All validation checks passed. Ready to publish."
+
+      - name: Publish to GitHub Marketplace
+        if: ${{ github.event.inputs.publish == true && success() }}
+        run: |
+          echo "🚀 Publishing action to GitHub Marketplace..."
+          # Publish using gh CLI
+          if ! command -v gh &> /dev/null; then
+            echo "📦 Installing GitHub CLI..."
+            curl -fsSL https://github.com/cli/cli/releases/latest/download/cli-linux-amd64.deb -o gh.deb
+            sudo dpkg -i gh.deb
+            rm gh.deb
+          fi
+
+          # Authenticate with GitHub
+          echo "${{ secrets.GITHUB_TOKEN }}" | gh auth login --with-token
+
+          # Publish the action
+          gh action publish .github/actions/full-test-suite --version $(git describe --tags --exact-match HEAD)
+
+          if [ $? -eq 0 ]; then
+            echo "🎉 Successfully published action to GitHub Marketplace!"
+          else
+            echo "❌ Failed to publish action to GitHub Marketplace."
+            exit 1
+          fi
+
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Final Summary
+        run: |
+          echo "🎉 Validation and publishing pipeline completed!"
+          echo "✅ All checks passed: linting, testing, packaging, and marketplace validation."
+          echo "📌 Next steps:"
+          echo "   - If publishing: check marketplace listing at https://github.com/marketplace/actions/near-full-test-suite"
+          echo "   - If not publishing: this workflow can be triggered manually for validation."
+          echo "   - Ensure at least 15 repos are using the action within 30 days to meet success metric."

@@ -1,0 +1,226 @@
+# .github/actions/full-test-suite/steps/run-integration-tests.yml
+name: 'Run Integration Tests Against Local or Testnet NEAR Node'
+description: 'Starts a local NEAR testnet node (if network is "local") or runs integration tests against testnet/mainnet, with proper setup and cleanup'
+runs:
+  using: 'composite'
+  steps:
+    - name: Set up working directory
+      run: |
+        cd ${{ inputs.working-directory }}
+        echo "Working directory set to: $PWD"
+      shell: bash
+
+    - name: Check if integration tests should be run
+      id: check-run-integration-tests
+      run: |
+        if [ "${{ inputs.run-integration-tests }}" = "true" ] && ( [ "${{ inputs.test-type }}" = "integration" ] || [ "${{ inputs.test-type }}" = "all" ] ); then
+          echo "RUN_INTEGRATION_TESTS=true" >> $GITHUB_ENV
+          echo "Integration tests are enabled and will be executed."
+        else
+          echo "RUN_INTEGRATION_TESTS=false" >> $GITHUB_ENV
+          echo "Integration tests are disabled. Skipping."
+        fi
+      shell: bash
+
+    - name: Check for test:integration script
+      id: check-test-integration-script
+      run: |
+        if npm pkg get scripts.test:integration > /dev/null 2>&1; then
+          echo "✅ 'test:integration' script found in package.json."
+          echo "INTEGRATION_SCRIPT_FOUND=true" >> $GITHUB_ENV
+        else
+          echo "⚠️  No 'test:integration' script found in package.json."
+          echo "INTEGRATION_SCRIPT_FOUND=false" >> $GITHUB_ENV
+        fi
+      shell: bash
+
+    - name: Set up NEAR network environment
+      run: |
+        cd ${{ inputs.working-directory }}
+        echo "NEAR_NETWORK=${{ inputs.network }}" >> $GITHUB_ENV
+        echo "Running integration tests against: ${{ inputs.network }}"
+      if: ${{ inputs.network != 'local' }}
+
+    - name: Start local NEAR testnet node (for local network)
+      run: |
+        cd ${{ inputs.working-directory }}
+        if [ "${{ inputs.network }}" = "local" ] && [ "${{ env.RUN_INTEGRATION_TESTS }}" = "true" ]; then
+          echo "🚀 Starting local NEAR testnet node..."
+          # Use nearup to start a local devnet
+          if command -v nearup &> /dev/null; then
+            echo "✅ nearup is available. Starting local testnet..."
+            nearup start --dir .near/local --no-interactive --force
+            echo "✅ Local NEAR testnet node started on port 3030"
+          else
+            echo "⚠️  nearup not found. Installing nearup..."
+            npm install -g nearup
+            if [ $? -ne 0 ]; then
+              echo "❌ Failed to install nearup. Cannot start local testnet."
+              exit 1
+            fi
+            echo "✅ nearup installed. Starting local testnet..."
+            nearup start --dir .near/local --no-interactive --force
+            echo "✅ Local NEAR testnet node started on port 3030"
+          fi
+
+          # Wait for node to be ready
+          echo "⏳ Waiting for local node to become available..."
+          timeout 60 bash -c 'until curl -s http://localhost:3030/status; do sleep 1; done'
+          if [ $? -ne 0 ]; then
+            echo "❌ Local node failed to start within timeout."
+            exit 1
+          fi
+          echo "✅ Local NEAR testnet node is ready."
+        else
+          echo "⏭️  Skipping local node startup: network is not 'local' or integration tests are disabled."
+        fi
+      shell: bash
+      env:
+        NODE_ENV: ${{ inputs.ci-mode && 'ci' || 'development' }}
+        NEAR_NETWORK: ${{ inputs.network }}
+        CI: ${{ inputs.ci-mode }}
+      if: ${{ inputs.network == 'local' && inputs.run-integration-tests && (inputs.test-type == 'integration' || inputs.test-type == 'all') }}
+
+    - name: Configure NEAR CLI for network
+      run: |
+        cd ${{ inputs.working-directory }}
+        if [ "${{ inputs.network }}" = "local" ]; then
+          echo "🎯 Configuring NEAR CLI to use local network..."
+          near config --node-url http://localhost:3030 --helper-url http://localhost:3030 --contract-dir . --key-dir .near/local --network-name local
+          echo "✅ NEAR CLI configured for local network"
+        elif [ "${{ inputs.network }}" = "testnet" ]; then
+          echo "🎯 Configuring NEAR CLI for testnet..."
+          near config --node-url https://rpc.testnet.near.org --helper-url https://helper.testnet.near.org --contract-dir . --key-dir .near/testnet --network-name testnet
+          echo "✅ NEAR CLI configured for testnet"
+        elif [ "${{ inputs.network }}" = "mainnet" ]; then
+          echo "🎯 Configuring NEAR CLI for mainnet..."
+          near config --node-url https://rpc.mainnet.near.org --helper-url https://helper.mainnet.near.org --contract-dir . --key-dir .near/mainnet --network-name mainnet
+          echo "✅ NEAR CLI configured for mainnet"
+        else
+          echo "❌ Unsupported network: ${{ inputs.network }}. Must be 'local', 'testnet', or 'mainnet'."
+          exit 1
+        fi
+      if: ${{ inputs.run-integration-tests && (inputs.test-type == 'integration' || inputs.test-type == 'all') }}
+
+    - name: Run integration tests (npm script)
+      run: |
+        cd ${{ inputs.working-directory }}
+        if [ "${{ env.RUN_INTEGRATION_TESTS }}" = "true" ] && [ "${{ env.INTEGRATION_SCRIPT_FOUND }}" = "true" ]; then
+          echo "🚀 Running integration tests via 'npm run test:integration'"
+          npm run test:integration
+          if [ $? -ne 0 ]; then
+            echo "❌ Integration test execution failed."
+            exit 1
+          fi
+          echo "✅ Integration tests completed successfully."
+        else
+          echo "⏭️  Skipping integration tests: either disabled, script not found, or test type doesn't match."
+        fi
+      shell: bash
+      env:
+        NODE_ENV: ${{ inputs.ci-mode && 'ci' || 'development' }}
+        NEAR_NETWORK: ${{ inputs.network }}
+        CI: ${{ inputs.ci-mode }}
+        # Ensure testnet credentials are available if needed
+        if [ "${{ inputs.network }}" = "testnet" ] && [ -n "${{ inputs.testnet-credentials }}" ]; then
+          echo "${{ inputs.testnet-credentials }}" | jq -r '.account' > .near-credentials.json
+          echo "${{ inputs.testnet-credentials }}" | jq -r '.key' >> .near-credentials.json
+          echo "🔑 Testnet credentials loaded for integration tests."
+        fi
+      if: ${{ inputs.run-integration-tests && (inputs.test-type == 'integration' || inputs.test-type == 'all') }}
+
+    - name: Run integration tests with coverage (if enabled)
+      run: |
+        cd ${{ inputs.working-directory }}
+        if [ "${{ inputs.test-include-coverage }}" = "true" ] && [ "${{ env.RUN_INTEGRATION_TESTS }}" = "true" ] && [ "${{ env.INTEGRATION_SCRIPT_FOUND }}" = "true" ]; then
+          echo "📊 Collecting test coverage for integration tests..."
+          echo "Using include: ${{ inputs.test-coverage-include }}"
+          echo "Using exclude: ${{ inputs.test-coverage-exclude }}"
+          npx nyc --include ${{ inputs.test-coverage-include }} --exclude ${{ inputs.test-coverage-exclude }} npm run test:integration
+          if [ $? -ne 0 ]; then
+            echo "❌ Coverage collection failed during integration test run."
+            exit 1
+          fi
+          echo "✅ Integration test coverage collected successfully."
+        else
+          echo "⏭️  Skipping coverage collection for integration tests: either disabled or conditions not met."
+        fi
+      shell: bash
+      env:
+        NODE_ENV: ${{ inputs.ci-mode && 'ci' || 'development' }}
+        NEAR_NETWORK: ${{ inputs.network }}
+        CI: ${{ inputs.ci-mode }}
+      if: ${{ inputs.test-include-coverage && inputs.run-integration-tests && (inputs.test-type == 'integration' || inputs.test-type == 'all') }}
+
+    - name: Verify coverage output
+      run: |
+        cd ${{ inputs.working-directory }}
+        local coverage_dirs=("coverage" ".nyc_output" "coverage-reports")
+        local found=false
+
+        for dir in "${coverage_dirs[@]}"; do
+          if [ -d "$dir" ] && [ "$(ls -A $dir)" ]; then
+            echo "✅ Found coverage output in $dir"
+            found=true
+            break
+          fi
+        done
+
+        if [ "$found" = false ]; then
+          echo "⚠️  No coverage output found in expected directories: ${coverage_dirs[*]}"
+        fi
+      shell: bash
+      if: ${{ inputs.test-include-coverage && inputs.run-integration-tests && (inputs.test-type == 'integration' || inputs.test-type == 'all') }}
+
+    - name: Stop local testnet node (if started)
+      run: |
+        cd ${{ inputs.working-directory }}
+        if [ "${{ inputs.network }}" = "local" ] && [ -f ".near/local/chain_data/chain_id" ]; then
+          echo "🛑 Stopping local NEAR testnet node..."
+          if command -v nearup &> /dev/null; then
+            nearup stop --dir .near/local
+            echo "✅ Local testnet node stopped."
+          else
+            echo "⚠️  nearup not available. Cannot stop local node."
+          fi
+        else
+          echo "⏭️  Skipping local node shutdown: not running or not started."
+        fi
+      shell: bash
+      if: ${{ inputs.network == 'local' && inputs.run-integration-tests && (inputs.test-type == 'integration' || inputs.test-type == 'all') }}
+
+    - name: Set integration test results path for downstream steps
+      run: |
+        cd ${{ inputs.working-directory }}
+        # Common paths where Jest and coverage reports are generated
+        local result_paths=("coverage" "test-results" "reports" ".coverage")
+        local found=false
+
+        for path in "${result_paths[@]}"; do
+          if [ -d "$path" ] && [ "$(ls -A $path)" ]; then
+            echo "INTEGRATION_TEST_RESULTS_DIR=$path" >> $GITHUB_ENV
+            echo "✅ Integration test results directory set to: $path"
+            found=true
+            break
+          fi
+        done
+
+        if [ "$found" = false ]; then
+          echo "INTEGRATION_TEST_RESULTS_DIR=test-results" >> $GITHUB_ENV
+          echo "⚠️  No test results directory found. Defaulting to 'test-results'."
+        fi
+      shell: bash
+
+    - name: Upload integration test results (XML format)
+      if: ${{ inputs.run-integration-tests && (inputs.test-type == 'integration' || inputs.test-type == 'all') }}
+      uses: actions/upload-artifact@v3
+      with:
+        name: integration-test-results
+        path: |
+          ${{ inputs.working-directory }}/coverage/
+          ${{ inputs.working-directory }}/test-results/
+          ${{ inputs.working-directory }}/reports/
+          ${{ inputs.working-directory }}/.nyc_output/
+        retention-days: 7
+      env:
+        GITHUB_TOKEN: ${{ inputs.github-token }}

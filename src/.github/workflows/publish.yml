@@ -1,0 +1,144 @@
+# .github/workflows/publish.yml
+name: Publish Composite Action to GitHub Marketplace
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+jobs:
+  publish-action:
+    name: Publish NEAR Full Test Suite Action to GitHub Marketplace
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      packages: write
+      id-token: write
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+          ref: ${{ github.ref }}
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 18
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Validate Action Metadata and Structure
+        run: |
+          npx act-lint .github/actions/full-test-suite/action.yml
+          echo "✅ Action metadata and structure are valid."
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build the Action
+        run: |
+          echo "Building the composite action..."
+          # No build step needed for composite actions, but ensure all files are present
+          ls -la .github/actions/full-test-suite/
+          echo "✅ Action build completed successfully."
+
+      - name: Publish to GitHub Marketplace
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require('fs');
+            const path = require('path');
+            const { Octokit } = require('@octokit/rest');
+
+            const octokit = new Octokit({
+              auth: process.env.GITHUB_TOKEN,
+            });
+
+            const tag = process.env.GITHUB_REF;
+            const version = tag.replace('refs/tags/v', '');
+
+            // Ensure the action.yml file exists
+            const actionPath = path.join(process.env.GITHUB_WORKSPACE, '.github', 'actions', 'full-test-suite', 'action.yml');
+            if (!fs.existsSync(actionPath)) {
+              throw new Error(`Action definition file not found at ${actionPath}`);
+            }
+
+            // Read the action.yml to get the name and description
+            const actionYml = fs.readFileSync(actionPath, 'utf8');
+            const actionYmlJson = require('yaml').parse(actionYml);
+
+            const actionName = actionYmlJson.name;
+            const actionDescription = actionYmlJson.description;
+
+            // Prepare the release payload
+            const releaseData = {
+              owner: process.env.GITHUB_REPOSITORY.split('/')[0],
+              repo: process.env.GITHUB_REPOSITORY.split('/')[1],
+              tag_name: tag,
+              name: `NEAR Full Test Suite v${version}`,
+              body: `# NEAR Full Test Suite v${version}\n\n${actionDescription}\n\nThis release includes updates to the full test suite action for NEAR projects, including linting, unit testing, integration testing, and contract deployment validation.\n\n> 🔧 **Note**: This action is published to the GitHub Marketplace and can be used by any NEAR project via \`uses: near/near-full-test-suite@v${version}\`.`,
+              draft: false,
+              prerelease: false,
+            };
+
+            // Check if release already exists
+            try {
+              const response = await octokit.repos.getReleaseByTag(releaseData);
+              console.log(`Release for tag ${tag} already exists. Skipping creation.`);
+            } catch (error) {
+              if (error.status !== 404) {
+                throw error;
+              }
+              // Create the release if it doesn't exist
+              const createRelease = await octokit.repos.createRelease(releaseData);
+              console.log(`✅ Release created: ${createRelease.data.html_url}`);
+            }
+
+            // Publish action to GitHub Marketplace
+            try {
+              const response = await octokit.actions.uploadReleaseAsset({
+                owner: process.env.GITHUB_REPOSITORY.split('/')[0],
+                repo: process.env.GITHUB_REPOSITORY.split('/')[1],
+                release_id: createRelease.data.id,
+                name: `near-full-test-suite-v${version}.zip`,
+                data: fs.readFileSync(path.join(process.env.GITHUB_WORKSPACE, 'action.zip')),
+              });
+
+              console.log(`✅ Action asset uploaded: ${response.data.browser_download_url}`);
+            } catch (error) {
+              console.error('❌ Failed to upload action asset to release:', error.message);
+              throw error;
+            }
+
+            // Publish the action to the Marketplace
+            try {
+              const publishResponse = await octokit.actions.publishAction({
+                owner: process.env.GITHUB_REPOSITORY.split('/')[0],
+                repo: process.env.GITHUB_REPOSITORY.split('/')[1],
+                action_id: process.env.GITHUB_REPOSITORY.split('/')[1],
+                tag_name: tag,
+                manifest: fs.readFileSync(actionPath, 'utf8'),
+              });
+
+              console.log(`✅ Action published to GitHub Marketplace: ${publishResponse.data.html_url}`);
+            } catch (error) {
+              console.error('❌ Failed to publish action to GitHub Marketplace:', error.message);
+              throw error;
+            }
+
+      - name: Create Action Bundle (zip)
+        run: |
+          echo "Creating action bundle..."
+          cd ${{ github.workspace }}
+          zip -r action.zip .github/actions/full-test-suite/
+          echo "✅ Action bundle created: action.zip"
+
+      - name: Upload Action Bundle
+        uses: actions/upload-artifact@v3
+        with:
+          name: action-bundle
+          path: action.zip
+          retention-days: 30

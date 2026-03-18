@@ -1,0 +1,170 @@
+# .github/actions/full-test-suite/steps/upload-artifacts.yml
+name: 'Upload Test Artifacts and Coverage Reports'
+description: 'Uploads test results, coverage reports, and other test artifacts as GitHub artifacts for later inspection and analysis'
+runs:
+  using: 'composite'
+  steps:
+    - name: Set up working directory
+      run: |
+        cd ${{ inputs.working-directory }}
+        echo "Working directory set to: $PWD"
+      shell: bash
+
+    - name: Check if artifact upload should be performed
+      id: check-artifact-upload
+      run: |
+        if [ "${{ inputs.use-coverage-report }}" = "true" ] || [ "${{ inputs.run-unit-tests }}" = "true" ] || [ "${{ inputs.run-integration-tests }}" = "true" ]; then
+          echo "UPLOAD_ARTIFACTS=true" >> $GITHUB_ENV
+          echo "Artifacts upload is enabled: coverage or test results are present."
+        else
+          echo "UPLOAD_ARTIFACTS=false" >> $GITHUB_ENV
+          echo "Artifacts upload is disabled: no test or coverage data to upload."
+        fi
+      shell: bash
+
+    - name: Aggregate test result directories (unit and integration)
+      run: |
+        cd ${{ inputs.working-directory }}
+        local result_dirs=()
+        local unit_result_dir="${{ env.UNIT_TEST_RESULTS_DIR }}"
+        local integration_result_dir="${{ env.INTEGRATION_TEST_RESULTS_DIR }}"
+
+        # Verify and add unit test results
+        if [ -d "$unit_result_dir" ] && [ "$(ls -A $unit_result_dir)" ]; then
+          result_dirs+=("$unit_result_dir")
+          echo "✅ Found unit test results at: $unit_result_dir"
+        else
+          echo "⚠️  No unit test results directory found at: $unit_result_dir"
+        fi
+
+        # Verify and add integration test results
+        if [ -d "$integration_result_dir" ] && [ "$(ls -A $integration_result_dir)" ]; then
+          result_dirs+=("$integration_result_dir")
+          echo "✅ Found integration test results at: $integration_result_dir"
+        else
+          echo "⚠️  No integration test results directory found at: $integration_result_dir"
+        fi
+
+        # Add default test results if no others found
+        if [ ${#result_dirs[@]} -eq 0 ]; then
+          echo "⚠️  No test results directories found. Defaulting to 'test-results'."
+          if [ -d "test-results" ] && [ "$(ls -A test-results)" ]; then
+            result_dirs+=("test-results")
+            echo "✅ Using default test-results directory."
+          else
+            echo "❌ No test results found in any expected directory. Skipping test results upload."
+          fi
+        fi
+
+        # Set the combined list of paths for artifact upload
+        if [ ${#result_dirs[@]} -gt 0 ]; then
+          echo "TEST_RESULT_DIRS=(${result_dirs[@]})" >> $GITHUB_ENV
+          echo "✅ Test result directories identified and stored."
+        else
+          echo "TEST_RESULT_DIRS=()" >> $GITHUB_ENV
+          echo "⚠️  No test results to upload. Skipping test artifact upload."
+        fi
+      shell: bash
+
+    - name: Upload unit test results (XML format)
+      if: ${{ inputs.run-unit-tests && (inputs.test-type == 'unit' || inputs.test-type == 'all') && env.UPLOAD_ARTIFACTS }}
+      uses: actions/upload-artifact@v3
+      with:
+        name: unit-test-results
+        path: |
+          ${{ inputs.working-directory }}/${{ env.UNIT_TEST_RESULTS_DIR }}
+          ${{ inputs.working-directory }}/coverage/
+          ${{ inputs.working-directory }}/test-results/
+          ${{ inputs.working-directory }}/reports/
+          ${{ inputs.working-directory }}/.nyc_output/
+        retention-days: 7
+      env:
+        GITHUB_TOKEN: ${{ inputs.github-token }}
+
+    - name: Upload integration test results (XML format)
+      if: ${{ inputs.run-integration-tests && (inputs.test-type == 'integration' || inputs.test-type == 'all') && env.UPLOAD_ARTIFACTS }}
+      uses: actions/upload-artifact@v3
+      with:
+        name: integration-test-results
+        path: |
+          ${{ inputs.working-directory }}/${{ env.INTEGRATION_TEST_RESULTS_DIR }}
+          ${{ inputs.working-directory }}/coverage/
+          ${{ inputs.working-directory }}/test-results/
+          ${{ inputs.working-directory }}/reports/
+          ${{ inputs.working-directory }}/.nyc_output/
+        retention-days: 7
+      env:
+        GITHUB_TOKEN: ${{ inputs.github-token }}
+
+    - name: Upload coverage reports (lcov and HTML)
+      if: ${{ inputs.use-coverage-report && env.UPLOAD_ARTIFACTS }}
+      uses: actions/upload-artifact@v3
+      with:
+        name: coverage-reports
+        path: |
+          ${{ inputs.working-directory }}/coverage-reports/
+          ${{ inputs.working-directory }}/coverage/
+          ${{ inputs.working-directory }}/reports/coverage/
+        retention-days: 30
+      env:
+        GITHUB_TOKEN: ${{ inputs.github-token }}
+
+    - name: Upload build artifacts (if available)
+      if: ${{ inputs.build-args != '' && env.UPLOAD_ARTIFACTS }}
+      uses: actions/upload-artifact@v3
+      with:
+        name: build-artifacts
+        path: |
+          ${{ inputs.working-directory }}/${{ env.BUILD_OUTPUT_DIR }}
+          ${{ inputs.working-directory }}/build/
+          ${{ inputs.working-directory }}/out/
+          ${{ inputs.working-directory }}/dist/
+          ${{ inputs.working-directory }}/artifacts/
+          ${{ inputs.working-directory }}/.build/
+        retention-days: 30
+      env:
+        GITHUB_TOKEN: ${{ inputs.github-token }}
+
+    - name: Upload linting reports (if linting was run)
+      if: ${{ inputs.run-lint && env.UPLOAD_ARTIFACTS }}
+      uses: actions/upload-artifact@v3
+      with:
+        name: linting-reports
+        path: |
+          ${{ inputs.working-directory }}/linting-reports/
+          ${{ inputs.working-directory }}/eslint-report.json
+          ${{ inputs.working-directory }}/prettier-report.json
+        retention-days: 7
+      env:
+        GITHUB_TOKEN: ${{ inputs.github-token }}
+
+    - name: Finalize and summarize artifact upload
+      run: |
+        cd ${{ inputs.working-directory }}
+        echo "📊 Summary of uploaded artifacts:"
+        if [ -n "${{ env.TEST_RESULT_DIRS }}" ] && [ "${{ env.TEST_RESULT_DIRS }}" != "()" ]; then
+          echo "   ✅ Test results: ${{ env.TEST_RESULT_DIRS }}"
+        else
+          echo "   ⚠️  No test results uploaded."
+        fi
+
+        if [ "${{ inputs.use-coverage-report }}" = "true" ]; then
+          echo "   ✅ Coverage reports: coverage-reports/"
+        else
+          echo "   ⚠️  Coverage reports not uploaded (use-coverage-report=false)"
+        fi
+
+        if [ "${{ inputs.build-args }}" != "" ]; then
+          echo "   ✅ Build artifacts: ${{ env.BUILD_OUTPUT_DIR }}"
+        else
+          echo "   ⚠️  Build artifacts not uploaded (no build args provided)"
+        fi
+
+        if [ "${{ inputs.run-lint }}" = "true" ]; then
+          echo "   ✅ Linting reports: linting-reports/"
+        else
+          echo "   ⚠️  Linting reports not uploaded (run-lint=false)"
+        fi
+
+        echo "✅ All applicable test artifacts have been uploaded to GitHub."
+      shell: bash

@@ -1,0 +1,49 @@
+# .github/actions/full-test-suite/steps/setup-near.yml
+name: 'Set up NEAR CLI and Dependencies'
+description: 'Installs NEAR CLI, Node.js, and required dependencies for the NEAR Full Test Suite'
+runs:
+  using: 'composite'
+  steps:
+    - name: Install Node.js
+      uses: actions/setup-node@v4
+      with:
+        node-version: ${{ inputs.node-version }}
+        cache: 'npm'
+        cache-dependency-path: |
+          ${{ inputs.working-directory }}/package-lock.json
+        cache-key: ${{ inputs.cache-key || 'npm-${{ hashFiles(inputs.working-directory + '/package-lock.json') }}' }}
+      if: ${{ !inputs.disable-cache }}
+
+    - name: Install NEAR CLI
+      run: |
+        cd ${{ inputs.working-directory }}
+        echo "Installing NEAR CLI version: ${{ inputs.near-cli-version }}"
+        npm install --save-dev @near-js/cli@${{ inputs.near-cli-version }}
+      if: ${{ inputs.near-cli-version != '' }}
+
+    - name: Install required development dependencies
+      run: |
+        cd ${{ inputs.working-directory }}
+        echo "Installing required dev dependencies for NEAR testing..."
+        npm install --save-dev \
+          eslint \
+          @typescript-eslint/parser \
+          @typescript-eslint/eslint-plugin \
+          jest \
+          @types/jest \
+          ts-jest \
+          nyc \
+          istanbul-lib-coverage \
+          codecov
+      if: ${{ inputs.run-lint || inputs.test-include-coverage || inputs.use-coverage-report }}
+
+    - name: Verify NEAR CLI installation
+      run: |
+        cd ${{ inputs.working-directory }}
+        if ! command -v near &> /dev/null; then
+          echo "❌ NEAR CLI is not available after installation."
+          exit 1
+        else
+          echo "✅ NEAR CLI installed successfully: $(near --version)"
+        fi
+      shell: bash

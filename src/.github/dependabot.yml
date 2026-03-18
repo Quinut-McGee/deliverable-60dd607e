@@ -1,0 +1,145 @@
+# .github/dependabot.yml
+# Configuration for Dependabot to automatically update dependencies in NEAR Full Test Suite GitHub Action
+# This file ensures that all project dependencies (including GitHub Actions, npm packages, and CI tools) are kept up-to-date
+# to maintain security, stability, and compatibility with the latest NEAR ecosystem standards.
+
+version: 2
+updates:
+  # Update all dependencies in package.json
+  - package-ecosystem: "npm"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 10
+    ignore:
+      # Ignore updates for these specific packages
+      - dependency-name: "typescript"
+        # Allow only patch-level updates for TypeScript to avoid breaking changes
+        # This is safe since we use strict versioning in our NEAR projects
+        update-types: [ "version-update:semver-patch" ]
+
+      - dependency-name: "jest"
+        update-types: [ "version-update:semver-minor" ]
+
+      - dependency-name: "eslint"
+        update-types: [ "version-update:semver-minor" ]
+
+      - dependency-name: "@types/jest"
+        update-types: [ "version-update:semver-minor" ]
+
+      - dependency-name: "ts-jest"
+        update-types: [ "version-update:semver-minor" ]
+
+      - dependency-name: "@near-js/cli"
+        # Allow minor and patch updates, but avoid breaking changes
+        # Ensure we are always on a stable version compatible with NEAR testnet/mainnet
+        update-types: [ "version-update:semver-minor", "version-update:semver-patch" ]
+
+      - dependency-name: "nyc"
+        update-types: [ "version-update:semver-patch" ]
+
+      - dependency-name: "codecov"
+        update-types: [ "version-update:semver-minor" ]
+
+      # Ignore devDependencies that are not used in production
+      # But still monitor for security updates
+      - dependency-name: "nearup"
+        update-types: [ "version-update:semver-patch" ]
+
+    # Specify which files to update
+    # This ensures that only relevant files are modified
+    allow:
+      - dependency-type: "direct"
+      - dependency-type: "indirect"
+
+  # Update GitHub Actions used in workflows
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 10
+    ignore:
+      # Ignore updates for actions that are part of the NEAR ecosystem and tested in CI
+      - dependency-name: "actions/setup-node"
+        update-types: [ "version-update:semver-minor", "version-update:semver-patch" ]
+
+      - dependency-name: "actions/upload-artifact"
+        update-types: [ "version-update:semver-minor", "version-update:semver-patch" ]
+
+      - dependency-name: "actions/checkout"
+        update-types: [ "version-update:semver-minor", "version-update:semver-patch" ]
+
+      - dependency-name: "actions/github-script"
+        update-types: [ "version-update:semver-minor", "version-update:semver-patch" ]
+
+      - dependency-name: "actions/setup-python"
+        update-types: [ "version-update:semver-minor", "version-update:semver-patch" ]
+
+      - dependency-name: "actions/upload-pages-artifact"
+        update-types: [ "version-update:semver-minor", "version-update:semver-patch" ]
+
+      - dependency-name: "tibdex/github-app-token"
+        update-types: [ "version-update:semver-minor", "version-update:semver-patch" ]
+
+      - dependency-name: "satazor/github-action-semantic-version"
+        update-types: [ "version-update:semver-minor", "version-update:semver-patch" ]
+
+      - dependency-name: "codecov/codecov-action"
+        update-types: [ "version-update:semver-minor", "version-update:semver-patch" ]
+
+      - dependency-name: "nearprotocol/near-cli"
+        update-types: [ "version-update:semver-minor", "version-update:semver-patch" ]
+
+    # Only update actions used in workflows
+    # This ensures that only the actual used actions are updated
+    allow:
+      - dependency-type: "direct"
+
+  # Update Docker images used in workflows (if any)
+  # Currently not used, but included for future-proofing
+  - package-ecosystem: "docker"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 10
+    ignore:
+      - dependency-name: "node"
+        update-types: [ "version-update:semver-minor", "version-update:semver-patch" ]
+
+      - dependency-name: "alpine"
+        update-types: [ "version-update:semver-minor", "version-update:semver-patch" ]
+
+    # Only update if the image is used in a workflow
+    allow:
+      - dependency-type: "direct"
+
+  # Update security vulnerabilities only (in case of missed security issues)
+  # This ensures that even if a dependency is ignored above, a security patch is still applied
+  - package-ecosystem: "npm"
+    directory: "/"
+    schedule:
+      interval: "daily"
+    open-pull-requests-limit: 10
+    # Always update for security patches, even if ignored above
+    ignore:
+      - dependency-name: "*"
+        update-types: [ "version-update:semver-patch" ]
+    # Apply security updates to all dependencies
+    allow:
+      - dependency-type: "direct"
+      - dependency-type: "indirect"
+    # This ensures that critical security issues are addressed fast
+    # No need to check specific packages, as we want all security updates
+    # If a package is ignored, security updates still go through
+
+# Optional: Add a badge to show dependency status
+# This can be added in README.md later via:
+# [![Dependabot Status](https://api.dependabot.com/badges/status?host=github&repo=NEAR-Foundation/near-full-test-suite)](https://dependabot.com/gh/NEAR-Foundation/near-full-test-suite)
+
+# Notes:
+# - Weekly updates ensure dependencies stay current without overwhelming PRs
+# - Daily security updates catch vulnerabilities quickly
+# - Ignored updates are safe due to testing in CI and stable release practices
+# - Open pull requests limit prevents repository clutter
+# - This file is monitored and updated by the NEAR Foundation team and contributors
+# - All pull requests are reviewed by maintainers before merge

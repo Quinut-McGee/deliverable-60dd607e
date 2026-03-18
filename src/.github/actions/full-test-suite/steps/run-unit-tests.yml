@@ -1,0 +1,131 @@
+# .github/actions/full-test-suite/steps/run-unit-tests.yml
+name: 'Run Unit Tests with Coverage Reporting'
+description: 'Executes unit tests using Jest and generates coverage reports if enabled'
+runs:
+  using: 'composite'
+  steps:
+    - name: Set up working directory
+      run: |
+        cd ${{ inputs.working-directory }}
+        echo "Working directory set to: $PWD"
+      shell: bash
+
+    - name: Check if unit tests should be run
+      id: check-run-unit-tests
+      run: |
+        if [ "${{ inputs.run-unit-tests }}" = "true" ] && ( [ "${{ inputs.test-type }}" = "unit" ] || [ "${{ inputs.test-type }}" = "all" ] ); then
+          echo "RUN_UNIT_TESTS=true" >> $GITHUB_ENV
+          echo "Unit tests are enabled and will be executed."
+        else
+          echo "RUN_UNIT_TESTS=false" >> $GITHUB_ENV
+          echo "Unit tests are disabled. Skipping."
+        fi
+      shell: bash
+
+    - name: Check for test:unit script
+      id: check-test-unit-script
+      run: |
+        if npm pkg get scripts.test:unit > /dev/null 2>&1; then
+          echo "✅ 'test:unit' script found in package.json."
+          echo "TEST_SCRIPT_FOUND=true" >> $GITHUB_ENV
+        else
+          echo "⚠️  No 'test:unit' script found in package.json."
+          echo "TEST_SCRIPT_FOUND=false" >> $GITHUB_ENV
+        fi
+      shell: bash
+
+    - name: Run unit tests (npm script)
+      run: |
+        cd ${{ inputs.working-directory }}
+        if [ "${{ env.RUN_UNIT_TESTS }}" = "true" ] && [ "${{ env.TEST_SCRIPT_FOUND }}" = "true" ]; then
+          echo "🚀 Running unit tests via 'npm run test:unit'"
+          npm run test:unit
+          if [ $? -ne 0 ]; then
+            echo "❌ Unit test execution failed."
+            exit 1
+          fi
+        else
+          echo "⏭️  Skipping unit tests: either disabled or script not found."
+        fi
+      shell: bash
+      env:
+        NODE_ENV: ${{ inputs.ci-mode && 'ci' || 'development' }}
+        NEAR_NETWORK: ${{ inputs.network }}
+        CI: ${{ inputs.ci-mode }}
+
+    - name: Run unit tests with coverage (if enabled)
+      run: |
+        cd ${{ inputs.working-directory }}
+        if [ "${{ inputs.test-include-coverage }}" = "true" ] && [ "${{ env.RUN_UNIT_TESTS }}" = "true" ] && [ "${{ env.TEST_SCRIPT_FOUND }}" = "true" ]; then
+          echo "📊 Collecting test coverage for unit tests..."
+          echo "Using include: ${{ inputs.test-coverage-include }}"
+          echo "Using exclude: ${{ inputs.test-coverage-exclude }}"
+          npx nyc --include ${{ inputs.test-coverage-include }} --exclude ${{ inputs.test-coverage-exclude }} npm run test:unit
+          if [ $? -ne 0 ]; then
+            echo "❌ Coverage collection failed during unit test run."
+            exit 1
+          fi
+          echo "✅ Unit test coverage collected successfully."
+        else
+          echo "⏭️  Skipping coverage collection for unit tests: either disabled or conditions not met."
+        fi
+      shell: bash
+      env:
+        NODE_ENV: ${{ inputs.ci-mode && 'ci' || 'development' }}
+        NEAR_NETWORK: ${{ inputs.network }}
+        CI: ${{ inputs.ci-mode }}
+
+    - name: Verify coverage output
+      run: |
+        cd ${{ inputs.working-directory }}
+        local coverage_dirs=("coverage" ".nyc_output" "coverage-reports")
+        local found=false
+
+        for dir in "${coverage_dirs[@]}"; do
+          if [ -d "$dir" ] && [ "$(ls -A $dir)" ]; then
+            echo "✅ Found coverage output in $dir"
+            found=true
+            break
+          fi
+        done
+
+        if [ "$found" = false ]; then
+          echo "⚠️  No coverage output found in expected directories: ${coverage_dirs[*]}"
+        fi
+      shell: bash
+
+    - name: Set unit test results path for downstream steps
+      run: |
+        cd ${{ inputs.working-directory }}
+        # Common paths where Jest and coverage reports are generated
+        local result_paths=("coverage" "test-results" "reports" ".coverage")
+        local found=false
+
+        for path in "${result_paths[@]}"; do
+          if [ -d "$path" ] && [ "$(ls -A $path)" ]; then
+            echo "UNIT_TEST_RESULTS_DIR=$path" >> $GITHUB_ENV
+            echo "✅ Unit test results directory set to: $path"
+            found=true
+            break
+          fi
+        done
+
+        if [ "$found" = false ]; then
+          echo "UNIT_TEST_RESULTS_DIR=test-results" >> $GITHUB_ENV
+          echo "⚠️  No test results directory found. Defaulting to 'test-results'."
+        fi
+      shell: bash
+
+    - name: Upload unit test results (XML format)
+      if: ${{ inputs.run-unit-tests && (inputs.test-type == 'unit' || inputs.test-type == 'all') }}
+      uses: actions/upload-artifact@v3
+      with:
+        name: unit-test-results
+        path: |
+          ${{ inputs.working-directory }}/coverage/
+          ${{ inputs.working-directory }}/test-results/
+          ${{ inputs.working-directory }}/reports/
+          ${{ inputs.working-directory }}/.nyc_output/
+        retention-days: 7
+      env:
+        GITHUB_TOKEN: ${{ inputs.github-token }}

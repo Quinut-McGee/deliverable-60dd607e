@@ -1,0 +1,243 @@
+name: 'NEAR Full Test Suite'
+description: 'A comprehensive composite GitHub Action for running the full test suite of a NEAR project, including linting, unit testing, integration testing, and contract deployment validation.'
+author: 'NEAR Foundation'
+branding:
+  icon: 'test'
+  color: 'blue'
+
+inputs:
+  node-version:
+    description: 'Version of Node.js to use (e.g., 18, 20, 22)'
+    required: false
+    default: '20'
+  near-cli-version:
+    description: 'Version of near-cli to install'
+    required: false
+    default: 'latest'
+  test-type:
+    description: 'Type of tests to run: "unit", "integration", "all", or "custom". Use "custom" to specify test files via test-include or test-include-regex.'
+    required: false
+    default: 'all'
+    enum: [unit, integration, all, custom]
+  network:
+    description: 'NEAR network to run tests against: "testnet", "mainnet", or "local". Use "local" for devnet or local node setup.'
+    required: false
+    default: 'testnet'
+    enum: [testnet, mainnet, local]
+  build-args:
+    description: 'Custom build arguments to pass to the build command (e.g., "--release --verbose"). Used when building contracts prior to testing.'
+    required: false
+    default: ''
+  test-include:
+    description: 'Comma-separated list of test files or directories to include (e.g., "tests/unit,tests/integration")'
+    required: false
+    default: 'tests'
+  test-include-regex:
+    description: 'Regex pattern to include specific test files (overrides test-include if provided)'
+    required: false
+    default: ''
+  test-include-coverage:
+    description: 'Whether to collect test coverage (true/false)'
+    required: false
+    default: 'true'
+  test-coverage-include:
+    description: 'Files or directories to include in coverage report (e.g., "src/**")'
+    required: false
+    default: 'src/**'
+  test-coverage-exclude:
+    description: 'Files or directories to exclude from coverage report (e.g., "node_modules,tests/**")'
+    required: false
+    default: 'node_modules,tests/**,coverage/**'
+  run-lint:
+    description: 'Whether to run linting checks before tests'
+    required: false
+    default: 'true'
+  run-unit-tests:
+    description: 'Whether to run unit tests'
+    required: false
+    default: 'true'
+  run-integration-tests:
+    description: 'Whether to run integration tests'
+    required: false
+    default: 'true'
+  run-deploy-validation:
+    description: 'Whether to validate contract deployment (requires testnet access)'
+    required: false
+    default: 'false'
+  testnet-credentials:
+    description: 'Optional: NEAR testnet account and key for deployment validation (JSON format: { "account": "alice.testnet", "key": "ed25519:..." })'
+    required: false
+    default: ''
+  ci-mode:
+    description: 'Run in CI mode (disables interactive prompts and sets NODE_ENV=ci)'
+    required: false
+    default: 'true'
+  working-directory:
+    description: 'Path to the working directory where the test suite should be executed'
+    required: false
+    default: '.'
+  disable-cache:
+    description: 'Disable caching of dependencies (useful for debugging)'
+    required: false
+    default: 'false'
+  cache-key:
+    description: 'Custom cache key for dependency caching (optional, defaults to auto-generated)'
+    required: false
+    default: ''
+  use-coverage-report:
+    description: 'Generate and upload a coverage report to Codecov or similar'
+    required: false
+    default: 'false'
+  codecov-token:
+    description: 'API token for uploading coverage reports to Codecov (required if use-coverage-report is true)'
+    required: false
+    default: ''
+  github-token:
+    description: 'GitHub token for uploading artifacts or status checks'
+    required: true
+    default: ${{ secrets.GITHUB_TOKEN }}
+
+runs:
+  using: 'composite'
+  steps:
+    - name: Set up Node.js ${{ inputs.node-version }}
+      uses: actions/setup-node@v4
+      with:
+        node-version: ${{ inputs.node-version }}
+        cache: 'npm'
+        cache-dependency-path: |
+          ${{ inputs.working-directory }}/package-lock.json
+        cache-key: ${{ inputs.cache-key || 'npm-${{ hashFiles(inputs.working-directory + '/package-lock.json') }}' }}
+      if: ${{ !inputs.disable-cache }}
+
+    - name: Install dependencies
+      run: |
+        cd ${{ inputs.working-directory }}
+        npm ci --only=production
+      if: ${{ !inputs.disable-cache }}
+
+    - name: Install development dependencies
+      run: |
+        cd ${{ inputs.working-directory }}
+        npm install --save-dev @near-js/cli@${{ inputs.near-cli-version }}
+        npm install --save-dev eslint @typescript-eslint/parser @typescript-eslint/eslint-plugin
+        npm install --save-dev jest @types/jest ts-jest
+        npm install --save-dev nyc istanbul-lib-coverage
+        npm install --save-dev codecov
+      if: ${{ inputs.run-lint || inputs.test-include-coverage || inputs.use-coverage-report }}
+
+    - name: Set network environment
+      run: |
+        cd ${{ inputs.working-directory }}
+        echo "NEAR_NETWORK=${{ inputs.network }}" >> $GITHUB_ENV
+      if: ${{ inputs.network != 'local' }}
+
+    - name: Build contract (if needed)
+      run: |
+        cd ${{ inputs.working-directory }}
+        if [ -n "${{ inputs.build-args }}" ]; then
+          echo "Running build with args: ${{ inputs.build-args }}"
+          npm run build -- ${{ inputs.build-args }}
+        else
+          echo "No build args provided. Skipping build step."
+        fi
+      if: ${{ inputs.build-args != '' }}
+
+    - name: Run linting
+      run: |
+        cd ${{ inputs.working-directory }}
+        if [ "${{ inputs.run-lint }}" = "true" ]; then
+          npx eslint . --ext .ts,.tsx --fix
+        fi
+      if: ${{ inputs.run-lint }}
+
+    - name: Run unit tests
+      run: |
+        cd ${{ inputs.working-directory }}
+        if [ "${{ inputs.run-unit-tests }}" = "true" ] && [ "${{ inputs.test-type }}" = "unit" ] || [ "${{ inputs.test-type }}" = "all" ]; then
+          npm run test:unit
+        fi
+      if: ${{ inputs.run-unit-tests && (inputs.test-type == 'unit' || inputs.test-type == 'all') }}
+
+    - name: Run integration tests
+      run: |
+        cd ${{ inputs.working-directory }}
+        if [ "${{ inputs.run-integration-tests }}" = "true" ] && [ "${{ inputs.test-type }}" = "integration" ] || [ "${{ inputs.test-type }}" = "all" ]; then
+          npm run test:integration
+        fi
+      if: ${{ inputs.run-integration-tests && (inputs.test-type == 'integration' || inputs.test-type == 'all') }}
+
+    - name: Run custom test selection
+      run: |
+        cd ${{ inputs.working-directory }}
+        if [ "${{ inputs.test-type }}" = "custom" ]; then
+          if [ -n "${{ inputs.test-include-regex }}" ]; then
+            echo "Using regex pattern: ${{ inputs.test-include-regex }}"
+            npx jest --testPathPattern="${{ inputs.test-include-regex }}"
+          elif [ -n "${{ inputs.test-include }}" ]; then
+            echo "Using custom include list: ${{ inputs.test-include }}"
+            npx jest ${{ inputs.test-include }}
+          else
+            echo "No test files specified for custom run. Skipping."
+          fi
+        fi
+      if: ${{ inputs.test-type == 'custom' }}
+
+    - name: Run coverage collection
+      run: |
+        cd ${{ inputs.working-directory }}
+        if [ "${{ inputs.test-include-coverage }}" = "true" ]; then
+          npx nyc --include ${{ inputs.test-coverage-include }} --exclude ${{ inputs.test-coverage-exclude }} npm run test:coverage
+        fi
+      if: ${{ inputs.test-include-coverage }}
+
+    - name: Upload coverage report
+      run: |
+        cd ${{ inputs.working-directory }}
+        if [ "${{ inputs.use-coverage-report }}" = "true" ] && [ -n "${{ inputs.codecov-token }}" ]; then
+          npx codecov -t ${{ inputs.codecov-token }}
+        fi
+      if: ${{ inputs.use-coverage-report }}
+
+    - name: Validate contract deployment
+      run: |
+        cd ${{ inputs.working-directory }}
+        if [ "${{ inputs.run-deploy-validation }}" = "true" ]; then
+          if [ -n "${{ inputs.testnet-credentials }}" ]; then
+            echo "${{ inputs.testnet-credentials }}" | jq -r '.account' > .near-credentials.json
+            echo "${{ inputs.testnet-credentials }}" | jq -r '.key' >> .near-credentials.json
+            near login
+            npm run deploy:testnet
+          else
+            echo "⚠️  Testnet credentials not provided. Skipping deployment validation."
+          fi
+        fi
+      if: ${{ inputs.run-deploy-validation }}
+
+    - name: Set CI environment
+      run: |
+        cd ${{ inputs.working-directory }}
+        if [ "${{ inputs.ci-mode }}" = "true" ]; then
+          export NODE_ENV=ci
+          echo "NODE_ENV=ci" >> $GITHUB_ENV
+        fi
+      if: ${{ inputs.ci-mode }}
+
+    - name: Upload test artifacts
+      uses: actions/upload-artifact@v3
+      if: ${{ always() }}
+      with:
+        name: test-results
+        path: |
+          ${{ inputs.working-directory }}/coverage/
+          ${{ inputs.working-directory }}/test-results/
+          ${{ inputs.working-directory }}/reports/
+        retention-days: 7
+
+    - name: Check for test failures
+      run: |
+        if [ -f "${{ inputs.working-directory }}/test-results.xml" ] && grep -q "failures=\"[1-9]" "${{ inputs.working-directory }}/test-results.xml"; then
+          echo "❌ Test failures detected."
+          exit 1
+        fi
+      if: ${{ success() }}

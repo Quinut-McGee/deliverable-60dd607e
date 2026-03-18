@@ -1,0 +1,164 @@
+# .github/workflows/test-matrix.yml
+name: 'NEAR Full Test Suite - Matrix Testing'
+
+on:
+  workflow_dispatch: # Allows manual triggering from GitHub UI
+  push:
+    branches: [ main, develop ]
+  pull_request:
+    branches: [ main, develop ]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test-matrix:
+    name: 'Run Full NEAR Test Suite on Node.js ${{ matrix.node-version }}'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      matrix:
+        node-version: [14, 16, 18]
+        include:
+          - node-version: 14
+            test-type: all
+            network: testnet
+            build-args: '--release --verbose'
+            test-include-coverage: true
+            use-coverage-report: true
+            run-lint: true
+            run-unit-tests: true
+            run-integration-tests: true
+            run-deploy-validation: false
+            ci-mode: true
+            working-directory: '.'
+            disable-cache: false
+            cache-key: ''
+            codecov-token: ${{ secrets.CODECOV_TOKEN }}
+            github-token: ${{ secrets.GITHUB_TOKEN }}
+          - node-version: 16
+            test-type: all
+            network: testnet
+            build-args: '--release --verbose'
+            test-include-coverage: true
+            use-coverage-report: true
+            run-lint: true
+            run-unit-tests: true
+            run-integration-tests: true
+            run-deploy-validation: false
+            ci-mode: true
+            working-directory: '.'
+            disable-cache: false
+            cache-key: ''
+            codecov-token: ${{ secrets.CODECOV_TOKEN }}
+            github-token: ${{ secrets.GITHUB_TOKEN }}
+          - node-version: 18
+            test-type: all
+            network: testnet
+            build-args: '--release --verbose'
+            test-include-coverage: true
+            use-coverage-report: true
+            run-lint: true
+            run-unit-tests: true
+            run-integration-tests: true
+            run-deploy-validation: false
+            ci-mode: true
+            working-directory: '.'
+            disable-cache: false
+            cache-key: ''
+            codecov-token: ${{ secrets.CODECOV_TOKEN }}
+            github-token: ${{ secrets.GITHUB_TOKEN }}
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+          fetch-depth: 0 # Fetch all history for git info
+
+      - name: Run NEAR Full Test Suite (Composite Action)
+        uses: ./.github/actions/full-test-suite
+        with:
+          # --- Configuration Options ---
+          node-version: ${{ matrix.node-version }}
+          near-cli-version: 'latest'
+          test-type: ${{ matrix.test-type }}
+          network: ${{ matrix.network }}
+          build-args: ${{ matrix.build-args }}
+          test-include: 'tests/unit,tests/integration'
+          test-include-regex: '.*\\.test\\.ts$'
+          test-include-coverage: ${{ matrix.test-include-coverage }}
+          test-coverage-include: 'src/**'
+          test-coverage-exclude: 'node_modules,tests/**,coverage/**'
+          run-lint: ${{ matrix.run-lint }}
+          run-unit-tests: ${{ matrix.run-unit-tests }}
+          run-integration-tests: ${{ matrix.run-integration-tests }}
+          run-deploy-validation: ${{ matrix.run-deploy-validation }}
+          testnet-credentials: ''
+          ci-mode: ${{ matrix.ci-mode }}
+          working-directory: ${{ matrix.working-directory }}
+          disable-cache: ${{ matrix.disable-cache }}
+          cache-key: ${{ matrix.cache-key }}
+          use-coverage-report: ${{ matrix.use-coverage-report }}
+          codecov-token: ${{ matrix.codecov-token }}
+          github-token: ${{ matrix.github-token }}
+
+      - name: Validate test results
+        run: |
+          echo "🔍 Checking test results after workflow completion..."
+          if [ -f "test-results.xml" ]; then
+            echo "✅ test-results.xml found"
+            if grep -q "failures=\"0\"" "test-results.xml"; then
+              echo "✅ No test failures detected"
+            else
+              echo "❌ Test failures detected in XML report"
+              exit 1
+            fi
+          else
+            echo "❌ test-results.xml not found"
+            exit 1
+          fi
+
+          if [ -d "coverage" ]; then
+            echo "✅ Coverage directory exists"
+            if [ "$(ls -A coverage)" ]; then
+              echo "✅ Coverage output found"
+            else
+              echo "⚠️  Coverage directory exists but is empty"
+            fi
+          else
+            echo "❌ Coverage directory not found"
+            exit 1
+          fi
+
+      - name: Check for test failures (final verification)
+        run: |
+          if [ -f "test-results.xml" ] && grep -q "failures=\"[1-9]" "test-results.xml"; then
+            echo "❌ Test failures detected."
+            exit 1
+          else
+            echo "✅ All tests passed successfully."
+          fi
+        if: ${{ success() }}
+
+      - name: Upload test artifacts (final safety check)
+        uses: actions/upload-artifact@v3
+        if: ${{ always() }}
+        with:
+          name: final-test-artifacts-${{ matrix.node-version }}
+          path: |
+            ./coverage/
+            ./test-results/
+            ./reports/
+            ./linting-reports/
+            ./build/
+          retention-days: 7
+
+      - name: Display workflow summary
+        run: |
+          echo "🎉 NEAR Full Test Suite workflow completed successfully!"
+          echo "📋 Test results and artifacts are available in the Actions tab."
+          echo "📊 Coverage reports can be viewed in the 'coverage-reports' artifact."
+          echo "🔧 Check the logs for detailed output from each step."
+          echo "🖥️  Node.js version used: ${{ matrix.node-version }}"

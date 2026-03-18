@@ -1,0 +1,50 @@
+# .github/CODEOWNERS
+# This file defines who is responsible for reviewing pull requests to the NEAR Full Test Suite GitHub Action.
+# Maintainers are assigned based on the directory structure and the type of changes they are responsible for.
+
+# Core maintainers of the NEAR Full Test Suite composite action
+# These individuals are responsible for reviewing all changes to the main action and its component steps
+/.github/actions/full-test-suite/* @nearfoundation/action-maintainers
+/.github/actions/full-test-suite/ steps/* @nearfoundation/action-maintainers
+
+# Specific maintainers for individual steps (if applicable)
+# These are the owners of the specific step files and should review changes related to those steps
+/.github/actions/full-test-suite/steps/setup-near.yml @nearfoundation/action-maintainers
+/.github/actions/full-test-suite/steps/init-project.yml @nearfoundation/action-maintainers
+/.github/actions/full-test-suite/steps/build-contracts.yml @nearfoundation/action-maintainers
+/.github/actions/full-test-suite/steps/run-unit-tests.yml @nearfoundation/action-maintainers
+/.github/actions/full-test-suite/steps/run-integration-tests.yml @nearfoundation/action-maintainers
+/.github/actions/full-test-suite/steps/run-linting.yml @nearfoundation/action-maintainers
+/.github/actions/full-test-suite/steps/generate-coverage.yml @nearfoundation/action-maintainers
+/.github/actions/full-test-suite/steps/upload-artifacts.yml @nearfoundation/action-maintainers
+
+# Documentation and example workflows
+/.github/workflows/*.yml @nearfoundation/action-docs
+/.github/actions/full-test-suite/README.md @nearfoundation/action-docs
+/.github/actions/full-test-suite/example-workflows/*.yml @nearfoundation/action-docs
+
+# Action metadata and configuration
+/.github/actions/full-test-suite/action.yml @nearfoundation/action-maintainers
+/.github/actions/full-test-suite/README.md @nearfoundation/action-docs
+
+# Team-level ownership for broader action lifecycle
+# This team is responsible for overall health, release management, and cross-cutting concerns
+@nearfoundation/action-maintainers - This team owns the full lifecycle of the NEAR Full Test Suite GitHub Action, including:
+- Reviewing all PRs to the action and its subcomponents
+- Ensuring compatibility with new Node.js versions and NEAR CLI updates
+- Managing versioning, release tags, and marketplace publishing
+- Responding to issues and security advisories
+- Coordinating with the NEAR Foundation's developer tools team
+
+# Additional reviewers for security and infrastructure changes
+# These individuals are required for PRs that modify CI/CD workflows, secrets, or infrastructure
+/.github/workflows/*.yml @nearfoundation/security-team
+/.github/actions/full-test-suite/ steps/*.yml @nearfoundation/security-team
+
+# Note: Replace @nearfoundation/action-maintainers and @nearfoundation/action-docs with actual GitHub team handles
+# when the team is created. For now, these are placeholders to indicate ownership.
+# Once teams are set up, ensure they are added to the repository's team management.
+
+# Example of how to assign individual maintainers (optional, if more granular control is needed)
+# /path/to/step/file.yml @username1, @username2
+# /path/to/feature/*.yml @team-lead

@@ -1,0 +1,111 @@
+# .github/workflows/example-full-test.yml
+name: 'NEAR Full Test Suite - Example Workflow'
+
+on:
+  workflow_dispatch: # Allows manual triggering from GitHub UI
+  push:
+    branches: [ main, develop ]
+  pull_request:
+    branches: [ main, develop ]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  full-test-suite:
+    name: 'Run Full NEAR Test Suite'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+          fetch-depth: 0 # Fetch all history for git info
+
+      - name: Run NEAR Full Test Suite (Composite Action)
+        uses: ./.github/actions/full-test-suite
+        with:
+          # --- Configuration Options ---
+          node-version: '20'
+          near-cli-version: 'latest'
+          test-type: 'all'
+          network: 'testnet'
+          build-args: '--release --verbose'
+          test-include: 'tests/unit,tests/integration'
+          test-include-regex: '.*\\.test\\.ts$'
+          test-include-coverage: true
+          test-coverage-include: 'src/**'
+          test-coverage-exclude: 'node_modules,tests/**,coverage/**'
+          run-lint: true
+          run-unit-tests: true
+          run-integration-tests: true
+          run-deploy-validation: false
+          testnet-credentials: ''
+          ci-mode: true
+          working-directory: '.'
+          disable-cache: false
+          cache-key: ''
+          use-coverage-report: true
+          codecov-token: ${{ secrets.CODECOV_TOKEN }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Validate test results
+        run: |
+          echo "🔍 Checking test results after workflow completion..."
+          if [ -f "test-results.xml" ]; then
+            echo "✅ test-results.xml found"
+            if grep -q "failures=\"0\"" "test-results.xml"; then
+              echo "✅ No test failures detected"
+            else
+              echo "❌ Test failures detected in XML report"
+              exit 1
+            fi
+          else
+            echo "❌ test-results.xml not found"
+            exit 1
+          fi
+
+          if [ -d "coverage" ]; then
+            echo "✅ Coverage directory exists"
+            if [ "$(ls -A coverage)" ]; then
+              echo "✅ Coverage output found"
+            else
+              echo "⚠️  Coverage directory exists but is empty"
+            fi
+          else
+            echo "❌ Coverage directory not found"
+            exit 1
+          fi
+
+      - name: Check for test failures (final verification)
+        run: |
+          if [ -f "test-results.xml" ] && grep -q "failures=\"[1-9]" "test-results.xml"; then
+            echo "❌ Test failures detected."
+            exit 1
+          else
+            echo "✅ All tests passed successfully."
+          fi
+        if: ${{ success() }}
+
+      - name: Upload test artifacts (final safety check)
+        uses: actions/upload-artifact@v3
+        if: ${{ always() }}
+        with:
+          name: final-test-artifacts
+          path: |
+            ./coverage/
+            ./test-results/
+            ./reports/
+            ./linting-reports/
+            ./build/
+          retention-days: 7
+
+      - name: Display workflow summary
+        run: |
+          echo "🎉 NEAR Full Test Suite workflow completed successfully!"
+          echo "📋 Test results and artifacts are available in the Actions tab."
+          echo "📊 Coverage reports can be viewed in the 'coverage-reports' artifact."
+          echo "🔧 Check the logs for detailed output from each step."

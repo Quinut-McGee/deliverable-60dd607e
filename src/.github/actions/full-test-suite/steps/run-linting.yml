@@ -1,0 +1,150 @@
+# .github/actions/full-test-suite/steps/run-linting.yml
+name: 'Run Linting and Contract Verification Checks'
+description: 'Performs ESLint, Prettier, and NEAR contract verification to ensure code quality and compliance with project standards'
+runs:
+  using: 'composite'
+  steps:
+    - name: Set up working directory
+      run: |
+        cd ${{ inputs.working-directory }}
+        echo "Working directory set to: $PWD"
+      shell: bash
+
+    - name: Check if linting should be run
+      id: check-run-lint
+      run: |
+        if [ "${{ inputs.run-lint }}" = "true" ]; then
+          echo "RUN_LINT=true" >> $GITHUB_ENV
+          echo "Linting is enabled and will be executed."
+        else
+          echo "RUN_LINT=false" >> $GITHUB_ENV
+          echo "Linting is disabled. Skipping."
+        fi
+      shell: bash
+
+    - name: Install linting and formatting dependencies (if not already installed)
+      run: |
+        cd ${{ inputs.working-directory }}
+        if [ "${{ env.RUN_LINT }}" = "true" ]; then
+          echo "📦 Installing required linting and formatting tools..."
+          npm install --save-dev \
+            eslint \
+            @typescript-eslint/parser \
+            @typescript-eslint/eslint-plugin \
+            prettier \
+            eslint-plugin-prettier \
+            eslint-config-prettier \
+            @near-js/cli@${{ inputs.near-cli-version }}
+        fi
+      if: ${{ inputs.run-lint }}
+      shell: bash
+
+    - name: Run ESLint with TypeScript support and auto-fix
+      run: |
+        cd ${{ inputs.working-directory }}
+        if [ "${{ env.RUN_LINT }}" = "true" ]; then
+          echo "🔍 Running ESLint with TypeScript support..."
+          npx eslint . \
+            --ext .ts,.tsx \
+            --fix \
+            --config .eslintrc.json \
+            --report-unused-disable-directives \
+            --max-warnings=0
+          if [ $? -ne 0 ]; then
+            echo "❌ ESLint found issues and failed (non-zero exit code)."
+            exit 1
+          fi
+          echo "✅ ESLint completed successfully with no errors."
+        else
+          echo "⏭️  Skipping ESLint: linting is disabled."
+        fi
+      shell: bash
+      env:
+        NODE_ENV: ${{ inputs.ci-mode && 'ci' || 'development' }}
+        CI: ${{ inputs.ci-mode }}
+
+    - name: Run Prettier to format code
+      run: |
+        cd ${{ inputs.working-directory }}
+        if [ "${{ env.RUN_LINT }}" = "true" ]; then
+          echo "🎨 Running Prettier to format code..."
+          npx prettier --write . --config .prettierrc.json
+          if [ $? -ne 0 ]; then
+            echo "❌ Prettier encountered issues during formatting."
+            exit 1
+          fi
+          echo "✅ Prettier completed successfully and formatted all files."
+        else
+          echo "⏭️  Skipping Prettier: linting is disabled."
+        fi
+      shell: bash
+      env:
+        NODE_ENV: ${{ inputs.ci-mode && 'ci' || 'development' }}
+        CI: ${{ inputs.ci-mode }}
+
+    - name: Verify contract verification with near-cli
+      run: |
+        cd ${{ inputs.working-directory }}
+        if [ "${{ env.RUN_LINT }}" = "true" ]; then
+          echo "🔍 Verifying NEAR contract artifacts with near-cli..."
+          # Check for common build output directories
+          local build_dirs=("build" "out" "dist" "artifacts" ".build")
+          local build_dir=""
+          local found=false
+
+          for dir in "${build_dirs[@]}"; do
+            if [ -d "$dir" ] && [ "$(ls -A $dir)" ]; then
+              build_dir="$dir"
+              found=true
+              break
+            fi
+          done
+
+          if [ "$found" = false ]; then
+            echo "⚠️  No build output directory found. Skipping contract verification."
+            exit 0
+          fi
+
+          # Attempt to verify contract using near-cli
+          echo "✅ Found build directory: $build_dir"
+          echo "📦 Verifying contract in $build_dir..."
+          if near verify --contract-dir $build_dir --force; then
+            echo "✅ Contract verification completed successfully."
+          else
+            echo "❌ Contract verification failed."
+            exit 1
+          fi
+        else
+          echo "⏭️  Skipping contract verification: linting is disabled."
+        fi
+      shell: bash
+      env:
+        NODE_ENV: ${{ inputs.ci-mode && 'ci' || 'development' }}
+        CI: ${{ inputs.ci-mode }}
+      if: ${{ inputs.run-lint }}
+
+    - name: Check for uncommitted changes after linting/formatting
+      run: |
+        cd ${{ inputs.working-directory }}
+        if [ "${{ env.RUN_LINT }}" = "true" ]; then
+          echo "🔍 Checking for uncommitted changes after linting/formatting..."
+          if git diff --quiet; then
+            echo "✅ No uncommitted changes detected (linting/formatting applied cleanly)."
+          else
+            echo "⚠️  Uncommitted changes detected after linting/formatting. This may indicate issues."
+            git diff --name-status
+            exit 1
+          fi
+        else
+          echo "⏭️  Skipping change check: linting is disabled."
+        fi
+      shell: bash
+
+    - name: Set linting results path for downstream steps
+      run: |
+        cd ${{ inputs.working-directory }}
+        # Set a consistent environment variable for linting results
+        echo "LINTING_RESULTS_DIR=linting-reports" >> $GITHUB_ENV
+        echo "✅ Linting results directory set to: linting-reports"
+      shell: bash
+      if: ${{ inputs.run-lint }}

@@ -1,0 +1,80 @@
+# .github/workflows/lint-action.yml
+name: Lint Action Metadata and Structure
+
+on:
+  workflow_dispatch:
+  pull_request:
+    types: [opened, reopened, synchronize]
+
+jobs:
+  lint-action:
+    name: Validate Action Metadata and Structure
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+          ref: ${{ github.ref }}
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 18
+          cache: 'npm'
+
+      - name: Install act-lint
+        run: npm install -g act-lint
+
+      - name: Run act-lint on action.yml
+        run: |
+          # Validate the main action.yml file in the root of the action
+          act-lint .github/actions/full-test-suite/action.yml
+
+          # Optionally validate any additional action files (if structured in subdirectories)
+          if [ -f ".github/actions/full-test-suite/steps/setup-near.yml" ]; then
+            act-lint .github/actions/full-test-suite/steps/setup-near.yml
+          fi
+
+          if [ -f ".github/actions/full-test-suite/steps/init-project.yml" ]; then
+            act-lint .github/actions/full-test-suite/steps/init-project.yml
+          fi
+
+          if [ -f ".github/actions/full-test-suite/steps/build-contracts.yml" ]; then
+            act-lint .github/actions/full-test-suite/steps/build-contracts.yml
+          fi
+
+          if [ -f ".github/actions/full-test-suite/steps/run-unit-tests.yml" ]; then
+            act-lint .github/actions/full-test-suite/steps/run-unit-tests.yml
+          fi
+
+          if [ -f ".github/actions/full-test-suite/steps/run-integration-tests.yml" ]; then
+            act-lint .github/actions/full-test-suite/steps/run-integration-tests.yml
+          fi
+
+          if [ -f ".github/actions/full-test-suite/steps/run-linting.yml" ]; then
+            act-lint .github/actions/full-test-suite/steps/run-linting.yml
+          fi
+
+          if [ -f ".github/actions/full-test-suite/steps/generate-coverage.yml" ]; then
+            act-lint .github/actions/full-test-suite/steps/generate-coverage.yml
+          fi
+
+          if [ -f ".github/actions/full-test-suite/steps/upload-artifacts.yml" ]; then
+            act-lint .github/actions/full-test-suite/steps/upload-artifacts.yml
+          fi
+
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Check for linting failures
+        if: ${{ failure() }}
+        run: |
+          echo "❌ Action metadata or structure has validation issues."
+          exit 1
+        shell: bash
+
+      - name: Success - Action Metadata is Valid
+        if: ${{ success() }}
+        run: |
+          echo "✅ Action metadata and structure have passed validation using act-lint."

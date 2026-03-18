@@ -1,0 +1,26 @@
+# .github/actions/test-repo/.gitkeep
+# This file is intentionally left blank and serves as a placeholder
+# to ensure the test-repo directory is tracked in version control
+# while maintaining a minimal, functional test repository for simulating
+# real-world usage of the NEAR Full Test Suite GitHub Action.
+
+# Purpose:
+# - Simulate a real NEAR project that uses the composite GitHub Action
+# - Demonstrate how the action integrates with a typical NEAR smart contract project
+# - Validate the action's behavior across different configurations and workflows
+# - Serve as a reference for documentation, testing, and community onboarding
+
+# The test-repo directory is structured to mimic a standard NEAR project:
+# - Root-level package.json with build, test, and lint scripts
+# - src/ directory with contract code
+# - tests/ directory with unit and integration tests
+# - .eslintrc.json, .prettierrc.json for code quality
+# - .github/workflows/ with example workflows using the action
+# - .env file (ignored via .gitignore) for sensitive configurations
+
+# This file (gitkeep) ensures the directory is committed to the repository
+# even though it contains no meaningful files—required for GitHub Actions
+# to reference and test the action in a realistic project context.
+
+# Note: This directory should be used exclusively for testing the action
+# and not for production code. It is a controlled environment for validation.

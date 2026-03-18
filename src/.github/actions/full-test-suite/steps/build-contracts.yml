@@ -1,0 +1,90 @@
+# .github/actions/full-test-suite/steps/build-contracts.yml
+name: 'Build NEAR Smart Contracts'
+description: 'Builds NEAR smart contracts using the configured build command and arguments, with proper environment setup'
+runs:
+  using: 'composite'
+  steps:
+    - name: Set up working directory
+      run: |
+        cd ${{ inputs.working-directory }}
+        echo "Working directory set to: $PWD"
+      shell: bash
+
+    - name: Check for build script
+      id: check-build-script
+      run: |
+        if ! npm pkg get scripts.build > /dev/null 2>&1; then
+          echo "⚠️  No 'build' script found in package.json. Skipping contract build."
+          echo "BUILD_SCRIPT_FOUND=false" >> $GITHUB_ENV
+        else
+          echo "✅ 'build' script found in package.json."
+          echo "BUILD_SCRIPT_FOUND=true" >> $GITHUB_ENV
+        fi
+      shell: bash
+
+    - name: Build NEAR contracts (if build script exists and args provided)
+      run: |
+        cd ${{ inputs.working-directory }}
+        if [ "${{ env.BUILD_SCRIPT_FOUND }}" = "true" ] && [ -n "${{ inputs.build-args }}" ]; then
+          echo "🚀 Starting contract build with args: ${{ inputs.build-args }}"
+          echo "Running: npm run build -- ${{ inputs.build-args }}"
+          npm run build -- ${{ inputs.build-args }}
+          if [ $? -ne 0 ]; then
+            echo "❌ Contract build failed with error code $?."
+            exit 1
+          fi
+          echo "✅ Contract build completed successfully."
+        elif [ "${{ env.BUILD_SCRIPT_FOUND }}" = "true" ] && [ -z "${{ inputs.build-args }}" ]; then
+          echo "💡 Build script found but no build arguments provided. Running default build."
+          npm run build
+          if [ $? -ne 0 ]; then
+            echo "❌ Default contract build failed."
+            exit 1
+          fi
+          echo "✅ Default contract build completed successfully."
+        else
+          echo "⏭️  No build script found or no build args provided. Skipping contract build."
+        fi
+      shell: bash
+      env:
+        NODE_ENV: ${{ inputs.ci-mode && 'ci' || 'development' }}
+        NEAR_NETWORK: ${{ inputs.network }}
+        CI: ${{ inputs.ci-mode }}
+
+    - name: Verify build output
+      run: |
+        cd ${{ inputs.working-directory }}
+        # Common build output paths for NEAR contracts
+        local BUILD_PATHS=("build" "out" "dist" "artifacts" ".build")
+        local found=false
+
+        for path in "${BUILD_PATHS[@]}"; do
+          if [ -d "$path" ] && [ "$(ls -A $path)" ]; then
+            echo "✅ Found build output in $path"
+            found=true
+            break
+          fi
+        done
+
+        if [ "$found" = false ]; then
+          echo "⚠️  No build output found in expected directories: ${BUILD_PATHS[*]}"
+        fi
+      shell: bash
+
+    - name: Set build artifact path for downstream steps
+      run: |
+        cd ${{ inputs.working-directory }}
+        # Common build output directories
+        for dir in "build" "out" "dist" "artifacts" ".build"; do
+          if [ -d "$dir" ] && [ "$(ls -A $dir)" ]; then
+            echo "BUILD_OUTPUT_DIR=$dir" >> $GITHUB_ENV
+            echo "✅ Build output directory set to: $dir"
+            break
+          fi
+        done
+        # Fallback if no directory found
+        if [ -z "${BUILD_OUTPUT_DIR:-}" ]; then
+          echo "BUILD_OUTPUT_DIR=build" >> $GITHUB_ENV
+          echo "⚠️  No build output directory found. Defaulting to 'build'."
+        fi
+      shell: bash
